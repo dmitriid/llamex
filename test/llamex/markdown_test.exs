@@ -11,6 +11,14 @@ defmodule Llamex.MarkdownTest do
   We simply leverage the digest to keep things robust.
   """
 
+  @sloppy_comment """
+  defmodule Sample.Comment do
+    @moduledoc false
+    # This should simply be robust.
+    def helper, do: :ok
+  end
+  """
+
   test "the plugin option scans Markdown sections and Credo prints the issues", %{tmp_dir: dir} do
     write(dir, "docs/guide.md", """
     ---
@@ -113,6 +121,69 @@ defmodule Llamex.MarkdownTest do
              run_credo(dir, llmisms_in_markdown: [paths: paths, max_llmisms: 3, window_lines: 2])
   end
 
+  describe "the Credo param exit_status" do
+    test "the LLMism checks do not change the exit status by default", %{tmp_dir: dir} do
+      write(dir, "notes.md", @sloppy)
+      write(dir, "lib/comment.ex", @sloppy_comment)
+
+      {issues, _output, exit_status} =
+        run_credo_with_status(dir,
+          llmisms_in_comments: true,
+          llmisms_in_markdown: [paths: [Path.join(dir, "*.md")]]
+        )
+
+      assert length(issues) == 2
+      assert exit_status == 0
+    end
+
+    test "the plugin options send the param to the Markdown check", %{tmp_dir: dir} do
+      write(dir, "notes.md", @sloppy)
+      paths = [Path.join(dir, "*.md")]
+
+      {[issue], _output, exit_status} =
+        run_credo_with_status(dir, llmisms_in_markdown: [paths: paths, exit_status: :readability])
+
+      assert issue.exit_status == 4
+      assert exit_status == 4
+    end
+
+    test "the plugin options send the param to the comment check", %{tmp_dir: dir} do
+      write(dir, "lib/comment.ex", @sloppy_comment)
+
+      {[issue], _output, exit_status} =
+        run_credo_with_status(dir, llmisms_in_comments: [exit_status: :readability])
+
+      assert issue.check == Llamex.Check.NoLLMismsInComments
+      assert issue.exit_status == 4
+      assert exit_status == 4
+    end
+
+    test "checks.extra sends the param to NoMultipleAssigns", %{tmp_dir: dir} do
+      write(dir, "lib/assigns.ex", """
+      defmodule Sample.Live do
+        @moduledoc false
+        def apply_params(socket, params) do
+          socket
+          |> assign(:tab, params["tab"])
+          |> assign(:status, params["status"])
+          |> assign(:page, params["page"])
+          |> assign(:url_status, params["url_status"])
+        end
+      end
+      """)
+
+      extra = [{Llamex.Check.NoMultipleAssigns, [exit_status: :readability]}]
+
+      {issues, _output, exit_status} =
+        run_credo_with_status(dir, [], checks: %{extra: extra})
+
+      assert [%{exit_status: 4}] =
+               Enum.filter(issues, &(&1.check == Llamex.Check.NoMultipleAssigns))
+
+      assert exit_status == 4
+    end
+  end
+
   test "the plugin does not scan Markdown files without the option", %{tmp_dir: dir} do
     write(dir, "notes.md", @sloppy)
 
@@ -130,7 +201,7 @@ defmodule Llamex.MarkdownTest do
     {issues, output}
   end
 
-  defp run_credo_with_status(dir, plugin_opts) do
+  defp run_credo_with_status(dir, plugin_opts, extra_config \\ []) do
     write(dir, "lib/sample.ex", """
     defmodule Sample do
       @moduledoc false
@@ -143,11 +214,14 @@ defmodule Llamex.MarkdownTest do
       config,
       inspect(%{
         configs: [
-          %{
-            name: "default",
-            files: %{included: [Path.join(dir, "lib/")]},
-            plugins: [{Llamex, plugin_opts}]
-          }
+          Map.merge(
+            %{
+              name: "default",
+              files: %{included: [Path.join(dir, "lib/")]},
+              plugins: [{Llamex, plugin_opts}]
+            },
+            Map.new(extra_config)
+          )
         ]
       })
     )
@@ -172,7 +246,9 @@ defmodule Llamex.MarkdownTest do
     issues =
       exec
       |> Credo.Execution.get_issues()
-      |> Enum.filter(&(&1.check in Keyword.values(Llamex.optional_checks())))
+      |> Enum.filter(
+        &(&1.check in [Llamex.Check.NoMultipleAssigns | Keyword.values(Llamex.optional_checks())])
+      )
 
     {issues, output, Credo.Execution.get_exit_status(exec)}
   end

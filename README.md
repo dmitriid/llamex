@@ -157,6 +157,39 @@ plugins: [
 ]
 ```
 
+### Exit status
+
+By default, `NoLLMismsInComments`, `NoLLMismsInMarkdown`, and
+`NoMultipleAssigns` do not change the exit status of `mix credo`. Their
+reports do not stop a build or a Git hook.
+
+Each Credo check accepts the built-in param `exit_status`. The value is a
+number or a Credo category, for example `:readability` for the exit
+status 4. The plugin options send this param to the check:
+
+```elixir
+plugins: [
+  {Llamex,
+   [
+     llmisms_in_comments: [exit_status: :readability],
+     llmisms_in_markdown: [exit_status: :readability]
+   ]}
+]
+```
+
+With this configuration, `mix credo` returns a nonzero exit status if one
+of these checks reports a problem.
+
+For `NoMultipleAssigns`, set the param in `checks.extra`:
+
+```elixir
+checks: %{
+  extra: [
+    {Llamex.Check.NoMultipleAssigns, [exit_status: :readability]}
+  ]
+}
+```
+
 ### Individual checks
 
 To use only selected Elixir checks, add their modules to `checks.extra`:
@@ -361,8 +394,9 @@ end
 
 ### NoMultipleAssigns
 
-Credo category: `:readability`. This check does not change the exit status
-of `mix credo`.
+Credo category: `:readability`. By default, this check does not change the
+exit status of `mix credo`. The [exit status](#exit-status) section shows
+how to change this.
 
 This check reports pipe chains with more than three `assign` calls that
 each set one key. It reports this code:
@@ -391,8 +425,9 @@ The default value is 3.
 
 ### NoLLMismsInComments
 
-Credo category: `:readability`. This check does not change the exit status
-of `mix credo`. It is optional.
+Credo category: `:readability`. By default, this check does not change the
+exit status of `mix credo`. The [exit status](#exit-status) section shows
+how to change this. This check is optional.
 
 This check searches comments, doc strings, and test names for unnecessary
 phrases and unclear text. It checks each block separately. Consecutive `#`
@@ -560,8 +595,9 @@ for comments and doc strings.
 
 ### NoLLMismsInMarkdown
 
-Credo category: `:readability`. Text style problems do not change the exit
-status of `mix credo`. This check is optional.
+Credo category: `:readability`. By default, text style problems do not
+change the exit status of `mix credo`. The [exit status](#exit-status)
+section shows how to change this. This check is optional.
 
 This check uses the same text patterns and limits as `NoLLMismsInComments`.
 Each heading starts a section. Text before the first heading forms a

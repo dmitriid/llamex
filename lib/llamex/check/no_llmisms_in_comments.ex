@@ -34,7 +34,9 @@ defmodule Llamex.Check.NoLLMismsInComments do
 
       A test name states what the test checks.
 
-      This check reports a warning. It does not change the exit status.
+      By default, the issues do not change the exit status. To make the
+      issues fail the Credo run, set the Credo param `exit_status`, for
+      example `exit_status: :readability`.
       """,
       params: [
         skip_tests:

@@ -37,9 +37,11 @@ defmodule Llamex.Check.NoLLMismsInMarkdown do
       The check needs the `:mdex` package. Add `:mdex` to the
       dependencies of the project.
 
-      The LLMism issues are readability issues. They do not change the
-      exit status. A file that is not UTF-8 text gets an issue in the
-      warning category. That issue changes the exit status.
+      By default, the LLMism issues do not change the exit status. To
+      make them fail the Credo run, set the Credo param `exit_status`,
+      for example `exit_status: :readability`. A file that is not UTF-8
+      text gets an issue in the warning category. That issue always
+      changes the exit status.
       """,
       params: [
         paths: "The glob patterns of the Markdown files to scan.",
