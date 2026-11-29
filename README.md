@@ -4,7 +4,7 @@ Llamex is a Credo plugin for Elixir projects. It checks code for problems
 that AI coding tools often cause. It reports problems but does not change
 code.
 
-Llamex includes nine checks. Seven checks are active by default:
+Llamex includes ten checks. Eight checks are active by default:
 
 | Check | What it reports |
 | --- | --- |
@@ -15,6 +15,7 @@ Llamex includes nine checks. Seven checks are active by default:
 | `NoAuthorizeBypass` | Calls that use `authorize?: false`. |
 | `NoSelfInLiveViews` | Calls to `self()` in Phoenix LiveViews. |
 | `NoMultipleAssigns` | More than three separate `assign` calls in a pipe chain. |
+| `NoAshReadForExistenceCheck` | Ash reads that only check if records exist. |
 
 Two checks are optional:
 
@@ -422,6 +423,35 @@ assign(socket,
 
 The `max_assigns` parameter sets the maximum number of separate calls.
 The default value is 3.
+
+### NoAshReadForExistenceCheck
+
+Credo category: `:warning`. Priority: `:normal`.
+
+This check reports an `Ash.read/1` or `Ash.read!/1` call that goes
+directly into `Enum.any?()` or `Enum.empty?()`. The read loads all the
+records, but the code only uses the answer to a yes or no question. It
+reports this code:
+
+```elixir
+Ticket
+|> Ash.Query.filter(owner_id: id)
+|> Ash.Query.limit(1)
+|> Ash.read!()
+|> Enum.any?()
+```
+
+Use `Ash.exists?/1`. The database then gives the answer without loading
+records:
+
+```elixir
+Ticket
+|> Ash.Query.filter(owner_id: id)
+|> Ash.exists?()
+```
+
+For `Enum.empty?()`, use `not Ash.exists?(query)`. Remove a
+`Ash.Query.limit(1)` call that is there only for the check.
 
 ### NoLLMismsInComments
 
