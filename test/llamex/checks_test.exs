@@ -1398,6 +1398,23 @@ defmodule Llamex.ChecksTest do
       assert [_issue] = issues(Llamex.Check.NoAshReadForExistenceCheck, source)
     end
 
+    test "flags Ash.read!/1 into Enum.empty?() and suggests a negated Ash.exists?/1" do
+      source = """
+      defmodule Sample do
+        def no_tickets?(id) do
+          Ticket
+          |> Ash.Query.filter(owner_id: id)
+          |> Ash.read!()
+          |> Enum.empty?()
+        end
+      end
+      """
+
+      assert [issue] = issues(Llamex.Check.NoAshReadForExistenceCheck, source)
+      assert issue.message =~ "not Ash.exists?/1"
+      assert issue.trigger == "Enum.empty?"
+    end
+
     test "allows Ash.exists?/1" do
       source = """
       defmodule Sample do
