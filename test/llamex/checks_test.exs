@@ -12,7 +12,8 @@ defmodule Llamex.ChecksTest do
              Llamex.Check.NoDBWorkInMemory,
              Llamex.Check.NoAuthorizeBypass,
              Llamex.Check.NoSelfInLiveViews,
-             Llamex.Check.NoMultipleAssigns
+             Llamex.Check.NoMultipleAssigns,
+             Llamex.Check.NoAshReadForCount
            ]
   end
 
@@ -55,6 +56,7 @@ defmodule Llamex.ChecksTest do
     assert {Llamex.Check.NoAuthorizeBypass, [skip_tests: true]} in exec.checks.enabled
     assert {Llamex.Check.NoSelfInLiveViews, [skip_tests: true]} in exec.checks.enabled
     assert {Llamex.Check.NoMultipleAssigns, [skip_tests: true]} in exec.checks.enabled
+    assert {Llamex.Check.NoAshReadForCount, [skip_tests: true]} in exec.checks.enabled
     refute Keyword.has_key?(exec.checks.enabled, Llamex.Check.NoLLMismsInComments)
   end
 
@@ -203,6 +205,17 @@ defmodule Llamex.ChecksTest do
        defmodule SampleTest do
          # This ensures that we don't leak the socket, keep in mind.
          def helper, do: :ok
+       end
+       """},
+      {Llamex.Check.NoAshReadForCount,
+       """
+       defmodule SampleTest do
+         def helper(id) do
+           Resource
+           |> Ash.Query.filter(id: id)
+           |> Ash.read!()
+           |> length()
+         end
        end
        """}
     ]
@@ -1334,6 +1347,92 @@ defmodule Llamex.ChecksTest do
       """
 
       assert [] = issues(Llamex.Check.NoLLMismsInComments, source, skip_tests: false)
+    end
+  end
+
+  describe "NoAshReadForCount" do
+    test "flags Ash.read!/1 piped into length()" do
+      source = """
+      defmodule Sample do
+        def organiser_count(event) do
+          EventOrganiser
+          |> Ash.Query.filter(event_id: event.id)
+          |> Ash.read!()
+          |> length()
+        end
+      end
+      """
+
+      assert [issue] = issues(Llamex.Check.NoAshReadForCount, source)
+      assert issue.message =~ "Use Ash.count/1"
+      assert issue.trigger == "length"
+    end
+
+    test "flags Ash.read/1 piped into Enum.count()" do
+      source = """
+      defmodule Sample do
+        def organiser_count(query) do
+          query |> Ash.read() |> Enum.count()
+        end
+      end
+      """
+
+      assert [issue] = issues(Llamex.Check.NoAshReadForCount, source)
+      assert issue.trigger == "Enum.count"
+    end
+
+    test "flags length/1 and Enum.count/1 wrapped around an Ash read" do
+      source = """
+      defmodule Sample do
+        def counts(query) do
+          {length(Ash.read!(query)), Enum.count(query |> Ash.read!())}
+        end
+      end
+      """
+
+      assert [_, _] = issues(Llamex.Check.NoAshReadForCount, source)
+    end
+
+    test "allows Ash.count!/1" do
+      source = """
+      defmodule Sample do
+        def organiser_count(query), do: Ash.count!(query)
+      end
+      """
+
+      assert [] = issues(Llamex.Check.NoAshReadForCount, source)
+    end
+
+    test "allows Enum.count/2 with a predicate" do
+      source = """
+      defmodule Sample do
+        def paid_count(query) do
+          query |> Ash.read!() |> Enum.count(& &1.paid?)
+        end
+      end
+      """
+
+      assert [] = issues(Llamex.Check.NoAshReadForCount, source)
+    end
+
+    test "allows counting a collection that is not an Ash read" do
+      source = """
+      defmodule Sample do
+        def selected_count(ids), do: ids |> Enum.uniq() |> length()
+      end
+      """
+
+      assert [] = issues(Llamex.Check.NoAshReadForCount, source)
+    end
+
+    test "skips test files by default" do
+      source = """
+      defmodule SampleTest do
+        def helper(query), do: query |> Ash.read!() |> length()
+      end
+      """
+
+      assert [] = test_file_issues(Llamex.Check.NoAshReadForCount, source)
     end
   end
 end

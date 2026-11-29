@@ -4,7 +4,7 @@ Llamex is a Credo plugin for Elixir projects. It checks code for problems
 that AI coding tools often cause. It reports problems but does not change
 code.
 
-Llamex includes nine checks. Seven checks are active by default:
+Llamex includes ten checks. Eight checks are active by default:
 
 | Check | What it reports |
 | --- | --- |
@@ -15,6 +15,7 @@ Llamex includes nine checks. Seven checks are active by default:
 | `NoAuthorizeBypass` | Calls that use `authorize?: false`. |
 | `NoSelfInLiveViews` | Calls to `self()` in Phoenix LiveViews. |
 | `NoMultipleAssigns` | More than three separate `assign` calls in a pipe chain. |
+| `NoAshReadForCount` | Ash reads that only count records. |
 
 Two checks are optional:
 
@@ -422,6 +423,31 @@ assign(socket,
 
 The `max_assigns` parameter sets the maximum number of separate calls.
 The default value is 3.
+
+### NoAshReadForCount
+
+Credo category: `:warning`. Priority: `:normal`.
+
+This check reports an `Ash.read/1` or `Ash.read!/1` call whose result
+goes directly into `length/1` or `Enum.count/1`. The read loads all the
+records, but the code only uses the number of records. It reports this
+code:
+
+```elixir
+EventOrganiser
+|> Ash.Query.filter(event_id: event.id)
+|> Ash.read!()
+|> length()
+```
+
+Use `Ash.count!/1`. The database then counts the records with one
+`count(*)` query:
+
+```elixir
+EventOrganiser
+|> Ash.Query.filter(event_id: event.id)
+|> Ash.count!()
+```
 
 ### NoLLMismsInComments
 
