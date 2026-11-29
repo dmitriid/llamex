@@ -4,7 +4,7 @@ Llamex is a Credo plugin for Elixir projects. It checks code for problems
 that AI coding tools often cause. It reports problems but does not change
 code.
 
-Llamex includes nine checks. Seven checks are active by default:
+Llamex includes ten checks. Eight checks are active by default:
 
 | Check | What it reports |
 | --- | --- |
@@ -15,6 +15,7 @@ Llamex includes nine checks. Seven checks are active by default:
 | `NoAuthorizeBypass` | Calls that use `authorize?: false`. |
 | `NoSelfInLiveViews` | Calls to `self()` in Phoenix LiveViews. |
 | `NoMultipleAssigns` | More than three separate `assign` calls in a pipe chain. |
+| `NoAshReadsInLoops` | Ash reads inside loops, which run one query per element. |
 
 Two checks are optional:
 
@@ -422,6 +423,46 @@ assign(socket,
 
 The `max_assigns` parameter sets the maximum number of separate calls.
 The default value is 3.
+
+### NoAshReadsInLoops
+
+Credo category: `:warning`. Priority: `:high`.
+
+This check reports an Ash read inside a loop. A read in a loop runs one
+query for each element. This is the N+1 query problem. The check reports
+these calls:
+
+- `Ash.get/2`, `Ash.read/1`, `Ash.read_one/1`, `Ash.load/2`
+- `Ash.count/1`, `Ash.exists?/1`, `Ash.aggregate/3`
+- The `!` forms of these calls
+
+The check reports a call when the call is in one of these locations:
+
+- A function that goes to an `Enum` or `Stream` iteration, for example
+  `Enum.map/2` or `Enum.each/2`
+- A function that goes to `Map.new/2` or `MapSet.new/2`
+- The `do` body of a `for` comprehension
+
+It reports this code:
+
+```elixir
+Enum.map(event_ids, fn event_id -> Ash.get!(Event, event_id) end)
+```
+
+Get all the records with one query before the loop:
+
+```elixir
+Event
+|> Ash.Query.filter(id in ^event_ids)
+|> Ash.read!()
+```
+
+To get related records, filter through a relationship with `exists/2`,
+or use `Ash.Query.load/2` on the first query.
+
+The check does not report writes, for example `Ash.update!/2`. A loop
+often writes each record on purpose. Use a bulk action to change many
+records with one query.
 
 ### NoLLMismsInComments
 

@@ -12,7 +12,8 @@ defmodule Llamex.ChecksTest do
              Llamex.Check.NoDBWorkInMemory,
              Llamex.Check.NoAuthorizeBypass,
              Llamex.Check.NoSelfInLiveViews,
-             Llamex.Check.NoMultipleAssigns
+             Llamex.Check.NoMultipleAssigns,
+             Llamex.Check.NoAshReadsInLoops
            ]
   end
 
@@ -55,6 +56,7 @@ defmodule Llamex.ChecksTest do
     assert {Llamex.Check.NoAuthorizeBypass, [skip_tests: true]} in exec.checks.enabled
     assert {Llamex.Check.NoSelfInLiveViews, [skip_tests: true]} in exec.checks.enabled
     assert {Llamex.Check.NoMultipleAssigns, [skip_tests: true]} in exec.checks.enabled
+    assert {Llamex.Check.NoAshReadsInLoops, [skip_tests: true]} in exec.checks.enabled
     refute Keyword.has_key?(exec.checks.enabled, Llamex.Check.NoLLMismsInComments)
   end
 
@@ -203,6 +205,14 @@ defmodule Llamex.ChecksTest do
        defmodule SampleTest do
          # This ensures that we don't leak the socket, keep in mind.
          def helper, do: :ok
+       end
+       """},
+      {Llamex.Check.NoAshReadsInLoops,
+       """
+       defmodule SampleTest do
+         def helper(ids) do
+           Enum.map(ids, &Ash.get!(Resource, &1))
+         end
        end
        """}
     ]
@@ -1334,6 +1344,106 @@ defmodule Llamex.ChecksTest do
       """
 
       assert [] = issues(Llamex.Check.NoLLMismsInComments, source, skip_tests: false)
+    end
+  end
+
+  describe "NoAshReadsInLoops" do
+    test "flags Ash.get!/2 inside an Enum.map/2 function" do
+      source = """
+      defmodule Sample do
+        def events(event_ids) do
+          Enum.map(event_ids, fn event_id -> Ash.get!(Event, event_id) end)
+        end
+      end
+      """
+
+      assert [issue] = issues(Llamex.Check.NoAshReadsInLoops, source)
+      assert issue.message =~ "Ash.get! inside Enum.map runs one query per element"
+      assert issue.trigger == "Ash.get!"
+    end
+
+    test "flags reads inside a piped iteration and inside captures" do
+      source = """
+      defmodule Sample do
+        def users(ids) do
+          ids
+          |> Enum.uniq()
+          |> Map.new(fn id -> {id, Ash.load!(Ash.get!(User, id), :name)} end)
+        end
+
+        def courts(ids), do: Enum.each(ids, &Ash.read!(Court |> Ash.Query.filter(id == ^&1)))
+      end
+      """
+
+      assert ["Ash.load!", "Ash.get!", "Ash.read!"] =
+               Llamex.Check.NoAshReadsInLoops |> issues(source) |> Enum.map(& &1.trigger)
+    end
+
+    test "flags reads nested inside other functions within the loop" do
+      source = """
+      defmodule Sample do
+        def counts(events) do
+          Enum.each(events, fn event ->
+            Repo.transact(fn -> Ash.count!(query(event)) end)
+          end)
+        end
+      end
+      """
+
+      assert [issue] = issues(Llamex.Check.NoAshReadsInLoops, source)
+      assert issue.message =~ "inside Enum.each"
+    end
+
+    test "flags reads in the body of a for comprehension, not in its generators" do
+      source = """
+      defmodule Sample do
+        def names(query) do
+          for user <- Ash.read!(query) do
+            Ash.load!(user, :name)
+          end
+        end
+      end
+      """
+
+      assert [issue] = issues(Llamex.Check.NoAshReadsInLoops, source)
+      assert issue.trigger == "Ash.load!"
+      assert issue.message =~ "inside a for comprehension"
+    end
+
+    test "allows reads outside of loops and writes inside them" do
+      source = """
+      defmodule Sample do
+        def rename(query, name) do
+          query
+          |> Ash.read!()
+          |> Enum.each(fn record ->
+            record |> Ash.Changeset.for_update(:update, %{name: name}) |> Ash.update!()
+          end)
+        end
+      end
+      """
+
+      assert [] = issues(Llamex.Check.NoAshReadsInLoops, source)
+    end
+
+    test "allows reads in functions that are not passed to an iteration" do
+      source = """
+      defmodule Sample do
+        def event(id), do: Repo.transact(fn -> {:ok, Ash.get!(Event, id)} end)
+      end
+      """
+
+      assert [] = issues(Llamex.Check.NoAshReadsInLoops, source)
+    end
+
+    test "skips test files by default" do
+      source = """
+      defmodule SampleTest do
+        def helper(ids), do: Enum.map(ids, &Ash.get!(Event, &1))
+      end
+      """
+
+      assert [] = test_file_issues(Llamex.Check.NoAshReadsInLoops, source)
     end
   end
 end
