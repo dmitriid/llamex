@@ -4,7 +4,7 @@ Llamex is a Credo plugin for Elixir projects. It checks code for problems
 that AI coding tools often cause. It reports problems but does not change
 code.
 
-Llamex includes nine checks. Seven checks are active by default:
+Llamex includes ten checks. Eight checks are active by default:
 
 | Check | What it reports |
 | --- | --- |
@@ -15,6 +15,7 @@ Llamex includes nine checks. Seven checks are active by default:
 | `NoAuthorizeBypass` | Calls that use `authorize?: false`. |
 | `NoSelfInLiveViews` | Calls to `self()` in Phoenix LiveViews. |
 | `NoMultipleAssigns` | More than three separate `assign` calls in a pipe chain. |
+| `NoAshReadForFilterValues` | Values read from Ash only to filter another Ash query. |
 
 Two checks are optional:
 
@@ -422,6 +423,44 @@ assign(socket,
 
 The `max_assigns` parameter sets the maximum number of separate calls.
 The default value is 3.
+
+### NoAshReadForFilterValues
+
+Credo category: `:warning`. Priority: `:normal`.
+
+This check reports values that come from an Ash read and then go into
+the filter of a second Ash query. The code sends the values from the
+database to the application and back again. It also uses two queries.
+It reports this code:
+
+```elixir
+court_ids =
+  Court
+  |> Ash.Query.filter(event_id: event.id)
+  |> Ash.read!()
+  |> Enum.map(& &1.id)
+
+Match
+|> Ash.Query.filter(court_id in ^court_ids)
+|> Ash.read!()
+```
+
+Filter through the relationship. The database then does the work with one
+query:
+
+```elixir
+Match
+|> Ash.Query.filter(court.event_id == ^event.id)
+|> Ash.read!()
+```
+
+If the condition is about related records, use `exists/2`, for example
+`not exists(challenges, status == :issued)`.
+
+The check follows the values through variables in the function. It also
+follows local functions that return the values. It finds values that come
+from `Enum.map/2`, `Enum.flat_map/2`, `Enum.uniq/1`, or `MapSet.new/2`
+after a read.
 
 ### NoLLMismsInComments
 

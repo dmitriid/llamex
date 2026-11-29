@@ -12,7 +12,8 @@ defmodule Llamex.ChecksTest do
              Llamex.Check.NoDBWorkInMemory,
              Llamex.Check.NoAuthorizeBypass,
              Llamex.Check.NoSelfInLiveViews,
-             Llamex.Check.NoMultipleAssigns
+             Llamex.Check.NoMultipleAssigns,
+             Llamex.Check.NoAshReadForFilterValues
            ]
   end
 
@@ -55,6 +56,7 @@ defmodule Llamex.ChecksTest do
     assert {Llamex.Check.NoAuthorizeBypass, [skip_tests: true]} in exec.checks.enabled
     assert {Llamex.Check.NoSelfInLiveViews, [skip_tests: true]} in exec.checks.enabled
     assert {Llamex.Check.NoMultipleAssigns, [skip_tests: true]} in exec.checks.enabled
+    assert {Llamex.Check.NoAshReadForFilterValues, [skip_tests: true]} in exec.checks.enabled
     refute Keyword.has_key?(exec.checks.enabled, Llamex.Check.NoLLMismsInComments)
   end
 
@@ -203,6 +205,15 @@ defmodule Llamex.ChecksTest do
        defmodule SampleTest do
          # This ensures that we don't leak the socket, keep in mind.
          def helper, do: :ok
+       end
+       """},
+      {Llamex.Check.NoAshReadForFilterValues,
+       """
+       defmodule SampleTest do
+         def helper(event) do
+           ids = Court |> Ash.Query.filter(event_id == ^event.id) |> Ash.read!() |> Enum.map(& &1.id)
+           Match |> Ash.Query.filter(court_id in ^ids) |> Ash.read!()
+         end
        end
        """}
     ]
@@ -1334,6 +1345,110 @@ defmodule Llamex.ChecksTest do
       """
 
       assert [] = issues(Llamex.Check.NoLLMismsInComments, source, skip_tests: false)
+    end
+  end
+
+  describe "NoAshReadForFilterValues" do
+    test "flags ids read from Ash and pinned into a later filter" do
+      source = """
+      defmodule Sample do
+        def clear_new_flags(event) do
+          court_ids =
+            Court
+            |> Ash.Query.filter(event_id: event.id)
+            |> Ash.read!()
+            |> Enum.map(& &1.id)
+
+          Match
+          |> Ash.Query.filter(court_id in ^court_ids and new == true)
+          |> Ash.bulk_update!(:clear_new, %{})
+        end
+      end
+      """
+
+      assert [issue] = issues(Llamex.Check.NoAshReadForFilterValues, source)
+      assert issue.message =~ "court_ids is read from Ash only to filter another query"
+      assert issue.trigger == "court_ids"
+      assert issue.line_no == 10
+    end
+
+    test "flags values collected into a MapSet, assigned inside a nested block" do
+      source = """
+      defmodule Sample do
+        def scored(event_ids) do
+          if event_ids != [] do
+            ids = Match |> Ash.read!() |> MapSet.new(& &1.court_id)
+            Court |> Ash.Query.filter(id in ^MapSet.to_list(ids)) |> Ash.read!()
+          end
+        end
+      end
+      """
+
+      assert [%{trigger: "ids"}] = issues(Llamex.Check.NoAshReadForFilterValues, source)
+    end
+
+    test "follows values returned by a local helper" do
+      source = """
+      defmodule Sample do
+        def open_series(a, b) do
+          Series |> Ash.Query.filter(id in ^open_series_ids(a, b)) |> Ash.read!()
+        end
+
+        def open_series_again(a, b) do
+          ids = open_series_ids(a, b)
+          Series |> Ash.Query.filter(id in ^ids) |> Ash.read!()
+        end
+
+        defp open_series_ids(a, b) do
+          Challenge
+          |> Ash.Query.filter(challenger_id == ^a and challenged_id == ^b)
+          |> Ash.read!()
+          |> Enum.map(& &1.series_id)
+        end
+      end
+      """
+
+      assert ["open_series_ids/2", "ids"] =
+               Llamex.Check.NoAshReadForFilterValues |> issues(source) |> Enum.map(& &1.trigger)
+    end
+
+    test "allows filters on values that do not come from an Ash read" do
+      source = """
+      defmodule Sample do
+        def events(params, user) do
+          ids = Enum.map(params["ids"], &String.to_integer/1)
+          Event |> Ash.Query.filter(id in ^ids and organiser_id == ^user.id) |> Ash.read!()
+        end
+      end
+      """
+
+      assert [] = issues(Llamex.Check.NoAshReadForFilterValues, source)
+    end
+
+    test "allows values read from Ash and used for something other than a filter" do
+      source = """
+      defmodule Sample do
+        def broadcast(event_series) do
+          ids = Event |> Ash.Query.filter(event_series_id: event_series.id) |> Ash.read!() |> Enum.map(& &1.id)
+          Enum.each(ids, &Broadcasts.event_changed/1)
+        end
+      end
+      """
+
+      assert [] = issues(Llamex.Check.NoAshReadForFilterValues, source)
+    end
+
+    test "skips test files by default" do
+      source = """
+      defmodule SampleTest do
+        def helper do
+          ids = Court |> Ash.read!() |> Enum.map(& &1.id)
+          Match |> Ash.Query.filter(court_id in ^ids) |> Ash.read!()
+        end
+      end
+      """
+
+      assert [] = test_file_issues(Llamex.Check.NoAshReadForFilterValues, source)
     end
   end
 end
